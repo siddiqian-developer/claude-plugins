@@ -5,6 +5,18 @@ anything is built. For people who want Claude to ask instead of guess.
 
 ## Why: instructions have gaps, and Claude fills them silently
 
+### Summary
+
+An instruction is rarely a complete specification. It can be ambiguous, contradict
+itself, leave decisions out, take things for granted, or bundle several actions
+into one sentence. Claude usually fills each gap **silently** with a plausible
+default, an unstated assumption, and you find out which way it went only after the
+work is done. This plugin turns every gap into an explicit question with four ready
+answers, the recommended one first, so every reading and every consequential
+decision is one you approved before anything is built.
+
+### Detail
+
 An instruction for a task is almost never a complete specification. Requirements
 engineering has names for what goes wrong with natural-language requirements, and
 ISO/IEC/IEEE 29148 lists their opposites as qualities every requirement should have
