@@ -8,7 +8,8 @@ unprompted. Works for any field: software, telecom, medicine, law, finance, fash
 
 | You do | Effect |
 |---|---|
-| Type a prompt with domain substance | Opening domain line, field vocabulary, tagged items, deviations flagged |
+| Type a prompt with domain substance | Domain line (first time and when the domain changes), field vocabulary, tagged items in every reply, deviations flagged |
+| Ask a follow-up in the same domain | No domain line; tags and field vocabulary still apply |
 | Type a chore ("commit this") | Nothing extra |
 | `/industry-standards-rule:specialization <field>` | Saves your field as the default lens, e.g. `software and AI engineering` |
 | `/industry-standards-rule:specialization none` | Generic: every prompt classified to its own industry |
