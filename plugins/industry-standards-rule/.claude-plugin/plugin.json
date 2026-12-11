@@ -1,0 +1,19 @@
+{
+  "name": "industry-standards-rule",
+  "displayName": "Industry Standards Rule",
+  "description": "Answers every prompt with domain substance the way that industry's practitioners would: names the industry, uses the field's vocabulary and established practice, tags each cited item by class in the field's own words, and flags departures unprompted. Any field; optional specialization; toggle with /industry-standards-rule:on and /industry-standards-rule:off.",
+  "author": {
+    "name": "siddiqian-developer",
+    "url": "https://github.com/siddiqian-developer"
+  },
+  "repository": "https://github.com/siddiqian-developer/claude-plugins",
+  "license": "MIT",
+  "keywords": [
+    "standards",
+    "best-practices",
+    "terminology",
+    "review",
+    "toggle"
+  ],
+  "skills": "./skills/"
+}
