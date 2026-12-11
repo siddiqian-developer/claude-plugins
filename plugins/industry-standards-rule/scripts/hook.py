@@ -40,7 +40,11 @@ SOFTWARE_AI_MATCH = re.compile(
 REMINDER = (
     "Industry standards rule applies to this turn if the prompt has domain "
     "substance, asked or not; stay silent on chores. Open with one line naming "
-    "the industry, sub-discipline and practitioner perspective. Answer in the "
+    "the industry, sub-discipline and practitioner perspective. Build and "
+    "implement requests count, however short. The domain line opens the turn's "
+    "first text even when the turn starts with tool calls or ends in a "
+    "clarifying question or question dialog; name the governing standards before "
+    "any design, and word questions and options in the field's terms. Answer in the "
     "field's own vocabulary and established practice, tag each cited item on "
     "first mention with its class in the field's own word, flag any deviation "
     "from established practice (name it, the risk, the fix; the user decides), "

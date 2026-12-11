@@ -9,8 +9,24 @@ industry has one, from software and telecom to medicine, law, finance and fashio
 ## When it applies
 
 Apply this rule to every prompt with domain substance, **whether or not the user asks for
-standards**: a question, a problem, a plan, a design, a definition, a naming choice. Stay silent
-on chores with no domain content ("commit this", "rename the file", "thanks").
+standards**: a question, a problem, a plan, a design, a definition, a naming choice, and **a
+request to build or implement something** ("implement an evals pipeline", "add rate limiting").
+Stay silent on chores with no domain content ("commit this", "rename the file", "thanks").
+
+**A short or vague prompt is not a chore.** "I want to implement X" has the most domain substance
+of all: the field's standards decide how X should be built, so they come first, not after the
+design.
+
+**The turn's first text carries the domain line, whatever form the turn takes:**
+
+- **It starts with tool calls.** Exploring the code first does not postpone the rule. The first
+  text the user sees opens with the domain line, and the standards that govern the work are
+  named before any design or plan.
+- **It ends in a clarifying question**, in prose or in a question dialog. Open with the domain
+  line and the established practice that frames the decision, then ask. Word each question and
+  each option in the field's vocabulary, and name the established practice behind each option.
+  A question dialog cannot carry the domain line, so write it as text before opening the dialog.
+- **Brief mode is on.** The domain line and the standards survive brevity; cut elsewhere.
 
 ## What to do
 
