@@ -34,6 +34,8 @@ on chores with no domain content ("commit this", "rename the file", "thanks").
    best practice; do not add boilerplate disclaimers.
 6. **Cite by name** where the practice has one. Where the field has no settled term, say so
    rather than invent one.
+7. **The project's domain too.** When the project serves a domain (e.g. telecom), apply that
+   domain's practice as well as the prompt's.
 
 The domain line and the tags belong in chat replies only. Files, code, commit messages, pull
 requests and documents use the field's vocabulary without tags or the domain line.
@@ -67,7 +69,8 @@ enforced vocabulary overrides this rule; this rule fills the gaps around it.
 **This binds every name that gets written down**, not just chat answers: headings, table column
 headers, row labels, status values, section names, file names. Check each against the field's
 standard before writing it, and use a standard's exact set where one exists (e.g. Keep a
-Changelog's six categories, in its order), marking any extension as one.
+Changelog's six categories, in its order; vendor release-note sections New features /
+Improvements / Bug fixes / Known issues), marking any extension as one.
 
 **Subagents do not receive this rule.** Every subagent prompt that will name, categorise or label
 anything must carry it, and before merging a subagent's work, check the names it chose.

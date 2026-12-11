@@ -58,6 +58,14 @@ ASK = (
 )
 
 
+def reminder() -> str:
+    config = load_config() or {}
+    spec = (config.get("specialization") or "").strip()
+    if spec:
+        return REMINDER + f" The user's specialization is {spec} (plus the project's domain)."
+    return REMINDER
+
+
 def load_config() -> dict | None:
     try:
         with open(CONFIG, encoding="utf-8") as f:
@@ -100,7 +108,7 @@ def main() -> None:
     event = sys.argv[1] if len(sys.argv) > 1 else "UserPromptSubmit"
     try:
         sys.stdin.read()
-        text = session_start() if event == "SessionStart" else REMINDER
+        text = session_start() if event == "SessionStart" else reminder()
     except Exception:
         return
     print(json.dumps({"hookSpecificOutput": {

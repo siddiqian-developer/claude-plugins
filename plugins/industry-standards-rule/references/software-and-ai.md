@@ -23,6 +23,7 @@ slip in most easily):
 | Competitors (in positioning) | Competitive alternatives |
 | Item / Position (fact table) | Attribute / Value |
 | Next code | Next backlog item |
+| Your handover (work assigned) | Assigned scope |
 | Job (user goal) | Job to be done |
 | Rule in one line (of a decision record) | Decision summary |
 | State and data | Data architecture |
@@ -30,3 +31,5 @@ slip in most easily):
 | Delivery plan (epics and stories) | Product backlog |
 | Repository map | Repository structure |
 | Confirm with (for an assumption) | Validation owner |
+| Coverage of this document | Review scope |
+| Coverage (level of reading) | Review depth |
