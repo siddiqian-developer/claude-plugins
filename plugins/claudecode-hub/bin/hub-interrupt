@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# hub-interrupt <name>
+# Interrupt a worker's current turn (sends Escape). The conversation stays open.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+name="${1:?usage: hub-interrupt <name>}"
+hub_require_session
+pane=$(hub_pane_of "$name")
+[ -n "$pane" ] || { echo "hub-interrupt: worker '$name' has no pane. See hub-list." >&2; exit 1; }
+tmux send-keys -t "$pane" Escape
+echo "hub-interrupt: sent Escape to '$name'"

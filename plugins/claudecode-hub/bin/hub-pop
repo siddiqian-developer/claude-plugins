@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# hub-pop <pane_id> <name>
+# Break a worker pane into its own background window and open it in a new
+# Windows Terminal tab. The worker stays recorded; after a reboot it is
+# restored into the Monitor grid.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+pane="${1:-}"
+[ -n "$pane" ] || { echo "usage: hub-pop <pane_id> <name>" >&2; exit 2; }
+name=$(hub_clean_name "${2:-worker}")
+[ -n "$name" ] || name=worker
+case "$name" in Orchestrator|Monitor) name="$name-${pane#%}" ;; esac
+if hub_has_window "$name"; then name="$name-${pane#%}"; fi
+
+panes=$(tmux display-message -p -t "$pane" '#{window_panes}')
+if [ "$panes" -gt 1 ]; then
+  tmux break-pane -d -s "$pane" -n "$name"
+else
+  # Only pane in its window: the window itself becomes the worker window.
+  tmux rename-window -t "$pane" "$name"
+fi
+hub_retile
+
+distro="${WSL_DISTRO_NAME:-Ubuntu}"
+if command -v wt.exe >/dev/null 2>&1; then
+  wt.exe -w 0 new-tab --title "$name" --suppressApplicationTitle \
+    wsl.exe -d "$distro" -- "$HUB_BIN/hub-attach" "$name" >/dev/null 2>&1 &
+else
+  echo "hub-pop: wt.exe not found. Attach manually with: hub-attach $name" >&2
+fi

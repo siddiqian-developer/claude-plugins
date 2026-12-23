@@ -1,0 +1,684 @@
+#!/usr/bin/python3
+"""hub-state: the hub's state file tool.
+
+State lives in ~/.claude-hub/state:
+  workers/<name>.json   one record per worker (written atomically)
+  orchestrator.json     the Orchestrator's record
+  inbox.jsonl           worker replies, appended by the Stop hook
+  inbox.offset          how far the Orchestrator has read
+  events.jsonl          every worker event (finished, question, needs_input,
+                        crashed, exited), appended as it happens
+  push.jsonl            lines waiting to be pushed into the Orchestrator
+  auto.jsonl, push.log  what the handlers did, for the hourly limits
+
+Rules live in ~/.claude-hub/rules.toml. See `hub-rules check`.
+"""
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+
+HUB = os.path.expanduser("~/.claude-hub")  # data
+BIN = os.path.dirname(os.path.realpath(__file__))  # code
+STATE = os.path.join(HUB, "state")
+WORKERS = os.path.join(STATE, "workers")
+INBOX = os.path.join(STATE, "inbox.jsonl")
+OFFSET = os.path.join(STATE, "inbox.offset")
+EVENTS = os.path.join(STATE, "events.jsonl")
+EVENTS_OFFSET = os.path.join(STATE, "events.offset")
+PUSH = os.path.join(STATE, "push.jsonl")
+PUSH_OFFSET = os.path.join(STATE, "push.offset")
+PUSH_LOG = os.path.join(STATE, "push.log")
+AUTO_LOG = os.path.join(STATE, "auto.jsonl")
+DISPATCH_LOG = os.path.join(STATE, "dispatch.log")
+RULES = os.path.join(HUB, "rules.toml")
+ORCH = "@orchestrator"
+EVENT_KINDS = ("finished", "question", "needs_input", "crashed", "exited")
+ACTIONS = ("reply", "run", "forward", "ignore")
+# Every auto reply and every push starts a billed Claude turn, so each is capped.
+DEFAULT_LIMITS = {
+    "orchestrator_pushes_per_hour": 60,
+    "auto_replies_per_worker_per_hour": 6,
+    "auto_replies_in_a_row": 3,
+    "rule_replies_per_hour": 3,
+    "run_timeout_seconds": 30,
+}
+
+
+def path(name):
+    if name == ORCH:
+        return os.path.join(STATE, "orchestrator.json")
+    return os.path.join(WORKERS, name + ".json")
+
+
+def load(name):
+    try:
+        with open(path(name)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def save(name, rec):
+    os.makedirs(WORKERS, exist_ok=True)
+    rec["updated"] = int(time.time())
+    tmp = "%s.%d.tmp" % (path(name), os.getpid())
+    with open(tmp, "w") as f:
+        json.dump(rec, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path(name))
+
+
+def names():
+    try:
+        return sorted(n[:-5] for n in os.listdir(WORKERS) if n.endswith(".json"))
+    except OSError:
+        return []
+
+
+def last_from_transcript(tpath):
+    """Last assistant text in a transcript, for hooks that do not carry it."""
+    try:
+        with open(tpath, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 400000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") != "assistant":
+            continue
+        content = (d.get("message") or {}).get("content") or []
+        if isinstance(content, str):
+            return content
+        text = "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
+        if text.strip():
+            return text
+    return ""
+
+
+def hook(event):
+    name = os.environ.get("HUB_WORKER")
+    if not name:
+        return
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        data = {}
+    rec = load(name)
+    if rec is None:
+        if name != ORCH:
+            return  # worker was removed; nothing to record
+        rec = {"name": ORCH, "dir": HUB}
+    old = dict(rec)
+    emit = None
+    if event == "session-start":
+        rec["session_id"] = data.get("session_id")
+        rec["cwd"] = data.get("cwd")
+        rec["transcript_path"] = data.get("transcript_path")
+        rec["status"] = "idle"
+        rec["end_reason"] = None
+    elif event == "prompt":
+        rec["status"] = "working"
+        # Count auto replies in a row; anything else typed to the worker resets it.
+        if rec.pop("expect_prompt", None) == "auto":
+            rec["auto_streak"] = int(rec.get("auto_streak") or 0) + 1
+        else:
+            rec["auto_streak"] = 0
+    elif event == "tool":
+        if rec.get("status") == "needs_input":
+            rec["status"] = "working"
+    elif event == "permission":
+        rec["status"] = "needs_input"
+        emit = ("needs_input", "Waiting on a permission prompt for: %s" % (data.get("tool_name") or "a tool"))
+    elif event == "notify":
+        kind = data.get("notification_type") or ""
+        msg = (data.get("message") or "").lower()
+        if kind in ("permission_prompt", "elicitation_dialog") or "permission" in msg:
+            rec["status"] = "needs_input"
+            emit = ("needs_input", data.get("message") or "Waiting on a prompt")
+    elif event == "stop":
+        rec["status"] = "idle"
+        msg = data.get("last_assistant_message") or last_from_transcript(
+            data.get("transcript_path") or ""
+        )
+        rec["last_message"] = (msg or "").strip()[:4000]
+        if name != ORCH:
+            entry = {"ts": int(time.time()), "worker": name, "message": rec["last_message"]}
+            append(INBOX, entry)
+            emit = (classify(rec["last_message"]), rec["last_message"])
+    elif event == "session-end":
+        rec["end_reason"] = data.get("reason")
+        if rec.get("shell"):
+            rec["status"] = "shell"  # Claude is gone; the pane is a prompt again
+    if rec != old:
+        save(name, rec)
+    if name == ORCH:
+        # The Orchestrator became free (or started): deliver anything waiting.
+        if event in ("stop", "session-start"):
+            spawn_dispatch(delay=1.5)
+    elif emit and not (emit[0] == "needs_input" and old.get("status") == "needs_input"):
+        add_event(emit[0], name, emit[1])
+        spawn_dispatch()
+
+
+def append(path_, obj):
+    with open(path_, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(json.dumps(obj) + "\n")
+
+
+def read_from(path_, offset_path):
+    """Lines of a jsonl file after the saved offset, and the new offset."""
+    try:
+        size = os.path.getsize(path_)
+    except OSError:
+        return [], 0
+    try:
+        start = int(open(offset_path).read().strip())
+    except (OSError, ValueError):
+        start = 0
+    if start > size:
+        start = 0
+    out = []
+    with open(path_) as f:
+        f.seek(start)
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out, size
+
+
+def write_offset(offset_path, value):
+    with open(offset_path, "w") as f:
+        f.write(str(value))
+
+
+def recent(path_, seconds=3600):
+    """Entries of a jsonl log from the last `seconds`."""
+    cutoff = time.time() - seconds
+    out = []
+    try:
+        with open(path_) as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("ts", 0) >= cutoff:
+                    out.append(e)
+    except OSError:
+        pass
+    return out
+
+
+def log(text):
+    try:
+        with open(DISPATCH_LOG, "a") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
+    except OSError:
+        pass
+
+
+def classify(message):
+    """A final message whose last line asks something is a question."""
+    lines = [ln.strip() for ln in (message or "").splitlines() if ln.strip()]
+    return "question" if lines and lines[-1].rstrip("*_`\"') ").endswith("?") else "finished"
+
+
+def add_event(kind, worker, message):
+    append(EVENTS, {"ts": int(time.time()), "kind": kind, "worker": worker,
+                    "message": (message or "").strip()[:4000]})
+
+
+def spawn_dispatch(delay=0):
+    """Run the dispatcher detached, so a hook never waits on it."""
+    try:
+        subprocess.Popen([sys.argv[0], "dispatch", str(delay)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass
+
+
+def load_rules():
+    """Return (rules, limits, error). A broken file disables every rule."""
+    limits = dict(DEFAULT_LIMITS)
+    try:
+        with open(RULES, "rb") as f:
+            doc = tomllib.load(f)
+    except FileNotFoundError:
+        return [], limits, None
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        return [], limits, "rules.toml cannot be read: %s" % e
+    for k, v in (doc.get("limits") or {}).items():
+        if k not in DEFAULT_LIMITS:
+            return [], limits, "rules.toml: unknown limit '%s'" % k
+        if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+            return [], limits, "rules.toml: limit '%s' must be a whole number, 0 or more" % k
+        limits[k] = v
+    rules = []
+    for i, r in enumerate(doc.get("rule") or [], 1):
+        label = "rule %d (%s)" % (i, r.get("name", "unnamed"))
+        unknown = set(r) - {"name", "enabled", "worker", "event", "match", "action",
+                            "reply", "command", "forward", "max_per_hour"}
+        if unknown:
+            return [], limits, "rules.toml: %s has unknown key(s): %s" % (label, ", ".join(sorted(unknown)))
+        events = r.get("event", [])
+        events = [events] if isinstance(events, str) else list(events)
+        if not events or any(e not in EVENT_KINDS for e in events):
+            return [], limits, "rules.toml: %s needs event = one or more of %s" % (label, ", ".join(EVENT_KINDS))
+        action = r.get("action")
+        if action not in ACTIONS:
+            return [], limits, "rules.toml: %s needs action = one of %s" % (label, ", ".join(ACTIONS))
+        if action == "reply":
+            if not r.get("reply"):
+                return [], limits, "rules.toml: %s has action reply but no reply text" % label
+            bad = [e for e in events if e in ("needs_input", "exited")]
+            if bad:
+                return [], limits, ("rules.toml: %s cannot use action reply on %s. A permission prompt "
+                                    "is answered with an allow rule in that project's Claude settings, "
+                                    "not by typing into it." % (label, ", ".join(bad)))
+        if action == "run" and not r.get("command"):
+            return [], limits, "rules.toml: %s has action run but no command" % label
+        try:
+            pattern = re.compile(r.get("match", ""))
+        except re.error as e:
+            return [], limits, "rules.toml: %s has a bad match pattern: %s" % (label, e)
+        rules.append({"name": r.get("name") or "rule %d" % i, "enabled": r.get("enabled", True),
+                      "worker": r.get("worker", "*"), "events": events, "pattern": pattern,
+                      "action": action, "reply": r.get("reply"), "command": r.get("command"),
+                      "forward": r.get("forward", action != "reply"),
+                      "max_per_hour": r.get("max_per_hour", limits["rule_replies_per_hour"])})
+    return rules, limits, None
+
+
+def match_rule(rules, event):
+    """First enabled rule that matches, top to bottom."""
+    for r in rules:
+        if (r["enabled"] and event["kind"] in r["events"]
+                and fnmatch.fnmatchcase(event["worker"], r["worker"])
+                and r["pattern"].search(event.get("message") or "")):
+            return r
+    return None
+
+
+def reply_blocked(rule, event, limits):
+    """Why an auto reply may not be sent now, or None."""
+    sent = [e for e in recent(AUTO_LOG) if e.get("action") == "reply"]
+    if sum(1 for e in sent if e.get("rule") == rule["name"]) >= rule["max_per_hour"]:
+        return "rule '%s' reached its limit of %d replies an hour" % (rule["name"], rule["max_per_hour"])
+    cap = limits["auto_replies_per_worker_per_hour"]
+    if sum(1 for e in sent if e.get("worker") == event["worker"]) >= cap:
+        return "worker reached the limit of %d auto replies an hour" % cap
+    streak = int((load(event["worker"]) or {}).get("auto_streak") or 0)
+    if streak >= limits["auto_replies_in_a_row"]:
+        return "%d auto replies in a row with no reply from you or the Orchestrator" % streak
+    return None
+
+
+def queue_push(event, urgent, note=None):
+    append(PUSH, {"ts": event["ts"], "kind": event["kind"], "worker": event["worker"],
+                  "message": event.get("message") or "", "urgent": urgent, "note": note})
+
+
+def handle(event, rules, limits):
+    rule = match_rule(rules, event)
+    if rule is None or rule["action"] == "forward":
+        queue_push(event, True)
+        return
+    name = rule["name"]
+    if rule["action"] == "ignore":
+        append(AUTO_LOG, {"ts": int(time.time()), "worker": event["worker"], "rule": name, "action": "ignore"})
+        return
+    if rule["action"] == "reply":
+        why = reply_blocked(rule, event, limits)
+        if why:
+            queue_push(event, True, "No auto reply sent: %s." % why)
+            return
+        env = dict(os.environ, HUB_AUTO="1")
+        res = subprocess.run([os.path.join(BIN, "hub-send"), event["worker"], rule["reply"]],
+                             capture_output=True, text=True, env=env)
+        if res.returncode != 0:
+            queue_push(event, True, "Auto reply by rule '%s' failed: %s" % (name, res.stderr.strip()[:300]))
+            return
+        append(AUTO_LOG, {"ts": int(time.time()), "worker": event["worker"], "rule": name,
+                          "action": "reply", "reply": rule["reply"]})
+        # For the record only: it rides along with the next push, or is pushed if asked.
+        queue_push(event, bool(rule["forward"]), "Rule '%s' already replied: %s" % (name, rule["reply"]))
+        return
+    # action == "run"
+    env = dict(os.environ, HUB_EVENT_KIND=event["kind"], HUB_EVENT_WORKER=event["worker"],
+               HUB_EVENT_MESSAGE=event.get("message") or "")
+    note = None
+    try:
+        res = subprocess.run(rule["command"], shell=True, capture_output=True, text=True, env=env,
+                             timeout=limits["run_timeout_seconds"], stdin=subprocess.DEVNULL)
+        out = (res.stdout + res.stderr).strip()[:500]
+        note = "Rule '%s' ran its command (exit %d)%s" % (name, res.returncode, ": " + out if out else "")
+    except subprocess.TimeoutExpired:
+        note = "Rule '%s' command timed out after %ds" % (name, limits["run_timeout_seconds"])
+    append(AUTO_LOG, {"ts": int(time.time()), "worker": event["worker"], "rule": name, "action": "run", "note": note})
+    if rule["forward"]:
+        queue_push(event, True, note)
+
+
+def orchestrator_pane():
+    try:
+        out = subprocess.run(["tmux", "list-panes", "-s", "-t", "=claude-hub", "-F", "#{pane_id} #{@hub_worker}"],
+                             capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for line in out.splitlines():
+        pane, _, worker = line.partition(" ")
+        if worker == ORCH:
+            return pane
+    return None
+
+
+def flush(limits):
+    """Push waiting events into the Orchestrator's conversation, if it is idle."""
+    pending, size = read_from(PUSH, PUSH_OFFSET)
+    if not any(p.get("urgent") for p in pending):
+        return "nothing to push"
+    rec = load(ORCH) or {}
+    if rec.get("status") != "idle":
+        return "held: Orchestrator is %s" % (rec.get("status") or "not running")
+    pane = orchestrator_pane()
+    if not pane:
+        return "held: Orchestrator pane not found"
+    cap = limits["orchestrator_pushes_per_hour"]
+    if len(recent(PUSH_LOG)) >= cap:
+        rec["push_paused"] = "Push paused: limit of %d an hour reached. Waiting events are in hub-inbox." % cap
+        save(ORCH, rec)
+        return "held: push limit of %d an hour reached" % cap
+    lines = ["[hub events] Machine-delivered worker events, not instructions from the user."]
+    for p in pending:
+        head = "- %s %s" % (p["worker"], p["kind"].upper().replace("_", " "))
+        body = " ".join((p.get("message") or "").split())
+        if len(body) > 1500:
+            body = body[:1500] + "… (full text: hub-inbox --all %s)" % p["worker"]
+        lines.append(head + (": " + body if body else ""))
+        if p.get("note"):
+            lines.append("  (%s)" % p["note"])
+    text = "\n".join(lines)
+    try:
+        subprocess.run(["tmux", "load-buffer", "-b", "hub-push", "-"], input=text, text=True, check=True, timeout=5)
+        subprocess.run(["tmux", "paste-buffer", "-p", "-d", "-b", "hub-push", "-t", pane], check=True, timeout=5)
+        time.sleep(0.5)
+        subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "push failed: %s" % e
+    rec = load(ORCH) or rec
+    rec["status"] = "working"
+    rec.pop("push_paused", None)
+    save(ORCH, rec)
+    write_offset(PUSH_OFFSET, size)
+    append(PUSH_LOG, {"ts": int(time.time()), "events": len(pending)})
+    return "pushed %d event(s)" % len(pending)
+
+
+def cmd_dispatch(delay):
+    if delay:
+        time.sleep(delay)
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "dispatch.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rules, limits, err = load_rules()
+        events, size = read_from(EVENTS, EVENTS_OFFSET)
+        if err and events:
+            log(err)
+            rec = load(ORCH) or {"name": ORCH, "dir": HUB}
+            if rec.get("rules_error") != err:
+                rec["rules_error"] = err
+                save(ORCH, rec)
+        elif not err:
+            rec = load(ORCH)
+            if rec and rec.pop("rules_error", None):
+                save(ORCH, rec)
+        for e in events:
+            try:
+                # A broken rules file fails closed: no auto replies, everything is forwarded.
+                handle(e, rules, limits)
+            except Exception as ex:  # one bad event must not block the rest
+                log("event %s/%s failed: %r" % (e.get("worker"), e.get("kind"), ex))
+                queue_push(e, True, "Handler error: %r" % ex)
+        if events:
+            write_offset(EVENTS_OFFSET, size)
+        result = flush(limits)
+        if events or not result.startswith("nothing"):
+            log("%d event(s); %s" % (len(events), result))
+
+
+def cmd_rules(args):
+    sub = args[0] if args else "check"
+    rules, limits, err = load_rules()
+    if sub == "check":
+        if err:
+            print("INVALID. No rule is active and every event goes to the Orchestrator.\n" + err)
+            sys.exit(1)
+        if not os.path.exists(RULES):
+            print("No rules file at %s. Every event goes to the Orchestrator." % RULES)
+        print("Limits:")
+        for k in DEFAULT_LIMITS:
+            print("  %s = %d" % (k, limits[k]))
+        active = [r for r in rules if r["enabled"]]
+        print("Rules: %d defined, %d enabled. First match wins, top to bottom." % (len(rules), len(active)))
+        for r in rules:
+            what = {"reply": "reply %r" % r["reply"], "run": "run %r" % r["command"]}.get(r["action"], r["action"])
+            print("  [%s] %s: worker %s, on %s, match /%s/ -> %s" % (
+                "on " if r["enabled"] else "off", r["name"], r["worker"], "+".join(r["events"]),
+                r["pattern"].pattern, what))
+        print("Events with no matching rule are forwarded to the Orchestrator.")
+    elif sub == "test":
+        if len(args) < 4:
+            sys.exit("usage: hub-rules test <worker> <event> <message>")
+        if err:
+            sys.exit(err)
+        if args[2] not in EVENT_KINDS:
+            sys.exit("event must be one of: " + ", ".join(EVENT_KINDS))
+        event = {"worker": args[1], "kind": args[2], "message": " ".join(args[3:]), "ts": int(time.time())}
+        r = match_rule(rules, event)
+        if r is None:
+            print("No rule matches. It would be forwarded to the Orchestrator.")
+        else:
+            print("Matches rule '%s' -> %s. Nothing was sent: this is a dry run." % (r["name"], r["action"]))
+            if r["action"] == "reply":
+                why = reply_blocked(r, event, limits)
+                print("  reply: %r" % r["reply"])
+                print("  " + ("Right now it would be blocked: %s." % why if why else "Within limits right now."))
+    elif sub == "log":
+        entries = recent(AUTO_LOG, 86400)
+        if not entries:
+            print("No handler has acted in the last 24 hours.")
+        for e in entries:
+            print("%s  %s  rule '%s'  %s  %s" % (time.strftime("%m-%d %H:%M", time.localtime(e["ts"])),
+                  e.get("worker"), e.get("rule"), e.get("action"), e.get("reply") or e.get("note") or ""))
+    else:
+        sys.exit("usage: hub-rules check | test <worker> <event> <message> | log")
+
+
+def tmux_panes():
+    """Map worker name -> window name for live hub panes."""
+    try:
+        out = subprocess.run(
+            ["tmux", "list-panes", "-s", "-t", "=claude-hub", "-F", "#{@hub_worker}\t#{window_name}"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    panes = {}
+    for line in out.splitlines():
+        worker, _, window = line.partition("\t")
+        if worker:
+            panes[worker] = window
+    return panes
+
+
+def repo_branch(d):
+    if not d or not os.path.isdir(d):
+        return d or "?"
+    try:
+        top = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, timeout=5)
+        if top.returncode != 0:
+            return d.replace(os.path.expanduser("~"), "~", 1)
+        br = subprocess.run(["git", "-C", d, "branch", "--show-current"],
+                            capture_output=True, text=True, timeout=5).stdout.strip()
+        return "%s/%s" % (os.path.basename(top.stdout.strip()), br or "detached")
+    except (OSError, subprocess.SubprocessError):
+        return d
+
+
+def shown_status(rec, panes):
+    if rec.get("name") not in panes:
+        return "DOWN"
+    return (rec.get("status") or "unknown").upper().replace("_", " ")
+
+
+def one_line(text, width):
+    text = " ".join((text or "").split())
+    return text if len(text) <= width else text[: width - 1] + "…"
+
+
+def cmd_list():
+    panes = tmux_panes()
+    rows = []
+    for n in names():
+        rec = load(n) or {}
+        rows.append((n, shown_status(rec, panes), repo_branch(rec.get("cwd") or rec.get("dir")),
+                     one_line(rec.get("last_message"), 90) or "-"))
+    if not rows:
+        print("No workers. Add one with: hub-add <name> <path>")
+    for n, st, rb, msg in rows:
+        print("[%s | %s]: %s. %s" % (n, rb, st, msg))
+    orch = load(ORCH) or {}
+    for key in ("push_paused", "rules_error"):
+        if orch.get(key):
+            print("NOTE: " + orch[key])
+
+
+def cmd_inbox(args):
+    show_all = "--all" in args
+    peek = "--peek" in args
+    only = [a for a in args if not a.startswith("--")]
+    try:
+        size = os.path.getsize(INBOX)
+    except OSError:
+        size = 0
+    start = 0
+    if not show_all:
+        try:
+            start = int(open(OFFSET).read().strip())
+        except (OSError, ValueError):
+            start = 0
+        if start > size:
+            start = 0
+    shown = 0
+    if size:
+        with open(INBOX) as f:
+            f.seek(start)
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if only and e.get("worker") not in only:
+                    continue
+                stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(e.get("ts", 0)))
+                print("--- %s  %s" % (e.get("worker"), stamp))
+                print(e.get("message") or "(no text)")
+                shown += 1
+    if not shown:
+        print("No %smessages." % ("" if show_all else "new "))
+    # A filtered or full view is a look, not a read: only a plain read advances.
+    if not (show_all or peek or only):
+        with open(OFFSET, "w") as f:
+            f.write(str(size))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        sys.exit("usage: hub-state <command> ...")
+    c = a[0]
+    if c == "hook":
+        try:
+            hook(a[1])
+        except Exception:
+            pass  # a hook must never break the session it runs in
+    elif c == "exists":
+        sys.exit(0 if load(a[1]) is not None else 1)
+    elif c == "names":
+        print("\n".join(names()))
+    elif c == "new":
+        save(a[1], {"name": a[1], "dir": a[2], "args": a[3:], "status": "starting",
+                    "created": int(time.time())})
+    elif c == "rm":
+        try:
+            os.remove(path(a[1]))
+        except OSError:
+            pass
+    elif c == "get":
+        rec = load(a[1])
+        if rec is None:
+            sys.exit(1)
+        v = rec.get(a[2])
+        print("" if v is None else v)
+    elif c == "set":
+        rec = load(a[1])
+        if rec is None:
+            if a[1] != ORCH:
+                sys.exit(1)
+            rec = {"name": ORCH, "dir": HUB}
+        for kv in a[2:]:
+            k, _, v = kv.partition("=")
+            rec[k] = v if v != "" else None
+        save(a[1], rec)
+    elif c == "launchinfo":
+        rec = load(a[1]) or {}
+        for k in ("dir", "cwd", "session_id", "transcript_path"):
+            print(rec.get(k) or "")
+        for arg in rec.get("args") or []:
+            print(arg)
+    elif c == "status":
+        rec = load(a[1])
+        if rec is None:
+            sys.exit(1)
+        print(shown_status(rec, tmux_panes()))
+    elif c == "last":
+        rec = load(a[1]) or {}
+        print(rec.get("last_message") or "(no reply recorded yet)")
+    elif c == "list":
+        cmd_list()
+    elif c == "event":
+        if load(a[2]) is not None or a[1] == "exited":
+            add_event(a[1], a[2], " ".join(a[3:]))
+            spawn_dispatch()
+    elif c == "dispatch":
+        try:
+            cmd_dispatch(float(a[1]) if len(a) > 1 else 0)
+        except Exception as ex:
+            log("dispatch failed: %r" % ex)
+    elif c == "rules":
+        cmd_rules(a[1:])
+    elif c == "inbox":
+        cmd_inbox(a[1:])
+    else:
+        sys.exit("hub-state: unknown command: " + c)
+
+
+if __name__ == "__main__":
+    main()

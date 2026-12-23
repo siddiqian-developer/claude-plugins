@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# hub-attach <window>
+# Attach this terminal to claude-hub through its own grouped session, so each
+# Windows Terminal tab can show a different window. The grouped session is
+# removed when the tab closes; the windows stay in claude-hub.
+set -euo pipefail
+win="${1:-Monitor}"
+tmux has-session -t "=claude-hub" 2>/dev/null || { echo "hub-attach: tmux session 'claude-hub' is not running. Run hub-start first." >&2; exit 1; }
+exec tmux new-session -t claude-hub \; set-option destroy-unattached on \; select-window -t "$win"
