@@ -1,0 +1,5 @@
+code: leancanvas
+name: "Lean Canvas"
+description: "Clean-slate product discovery with the Lean Canvas and the Running Lean loop"
+module_version: 1.0.0
+default_selected: false
