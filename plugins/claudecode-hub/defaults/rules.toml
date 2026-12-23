@@ -1,0 +1,63 @@
+# Hub rules: what happens to each worker event before it reaches the Orchestrator.
+#
+# Rules are read top to bottom and the first enabled match wins. An event that
+# no rule matches is forwarded (pushed) to the Orchestrator. Edits take effect
+# on the next event; no restart. Check your edits with:  hub-rules check
+# Try an event without sending anything:  hub-rules test <worker> <event> "<message>"
+#
+# A rule has these keys:
+#   name          label used in logs and in the note the Orchestrator sees
+#   enabled       true or false (default true)
+#   worker        worker name, with * and ? wildcards (default "*")
+#   event         one kind, or a list of kinds:
+#                   finished     the worker's turn ended with a statement
+#                   question     the worker's final message ends with a question
+#                   needs_input  the worker is at a permission prompt
+#                   crashed      Claude exited without a deliberate quit
+#                   exited       the user quit the worker and it was removed
+#   match         regular expression searched in the message (default: any)
+#   action        reply    send the `reply` text to the worker
+#                 run      run the shell `command`; it receives HUB_EVENT_KIND,
+#                          HUB_EVENT_WORKER and HUB_EVENT_MESSAGE
+#                 ignore   drop the event (it stays in hub-inbox --all)
+#                 forward  push to the Orchestrator (same as no rule)
+#   forward       also push to the Orchestrator (default: false for reply,
+#                 where it is only mentioned in the next push; true for run)
+#   max_per_hour  cap for this rule's replies (default: rule_replies_per_hour)
+#
+# reply is refused for needs_input: a permission prompt is answered with an
+# allow rule in that project's Claude settings, not by typing into it.
+
+[limits]
+# Every push and every auto reply starts a Claude turn that uses your plan.
+orchestrator_pushes_per_hour = 60       # beyond this, events wait in hub-inbox
+auto_replies_per_worker_per_hour = 6
+auto_replies_in_a_row = 3               # then the event goes to the Orchestrator
+rule_replies_per_hour = 3
+run_timeout_seconds = 30
+
+# Examples, switched off. Set enabled = true, or write your own below.
+
+[[rule]]
+name = "continue when asked to proceed"
+enabled = false
+worker = "*"
+event = "question"
+match = '(?i)\b(shall|should) i (proceed|continue|go ahead)\b'
+action = "reply"
+reply = "Yes, continue."
+
+[[rule]]
+name = "wake a crashed worker"
+enabled = false
+event = "crashed"
+action = "reply"
+reply = "You stopped unexpectedly. Continue from where you left off."
+max_per_hour = 2
+
+[[rule]]
+name = "quiet worker"
+enabled = false
+worker = "scratch-*"
+event = "finished"
+action = "ignore"

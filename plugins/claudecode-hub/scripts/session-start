@@ -1,0 +1,3 @@
+#!/bin/sh
+# Session-start work: setup notice and link repointing.
+exit 0
