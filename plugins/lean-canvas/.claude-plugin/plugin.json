@@ -1,0 +1,18 @@
+{
+  "name": "lean-canvas",
+  "displayName": "Lean Canvas",
+  "description": "Clean-slate product discovery with the Lean Canvas and the Running Lean loop: fill the nine boxes by coaching, rank the riskiest assumptions, plan the problem interviews. Also installs as a BMad Method custom module.",
+  "author": {
+    "name": "siddiqian-developer",
+    "url": "https://github.com/siddiqian-developer"
+  },
+  "repository": "https://github.com/siddiqian-developer/claude-plugins",
+  "license": "MIT",
+  "keywords": [
+    "lean-canvas",
+    "running-lean",
+    "product-discovery",
+    "bmad"
+  ],
+  "skills": "./skills/"
+}

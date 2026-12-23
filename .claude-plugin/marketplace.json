@@ -4,7 +4,7 @@
     "name": "siddiqian-developer",
     "url": "https://github.com/siddiqian-developer"
   },
-  "description": "Claude Code plugins: gitflow enforcement, repository governance, changelog upkeep, delivery discipline, a global brief-mode switch, approval-first working, quick hotfixes, session handoffs, contributor onboarding and a multi-session hub.",
+  "description": "Claude Code plugins: gitflow enforcement, repository governance, changelog upkeep, delivery discipline, a global brief-mode switch, approval-first working, quick hotfixes, session handoffs, contributor onboarding, a multi-session hub and Lean Canvas product discovery.",
   "metadata": {
     "pluginRoot": "./plugins"
   },
@@ -150,6 +150,19 @@
         "tmux",
         "multi-session",
         "workers"
+      ]
+    },
+    {
+      "name": "lean-canvas",
+      "source": "./plugins/lean-canvas",
+      "displayName": "Lean Canvas",
+      "description": "Clean-slate product discovery with the Lean Canvas and the Running Lean loop: fill the nine boxes by coaching, rank the riskiest assumptions, plan the problem interviews. Also installs as a BMad Method custom module.",
+      "license": "MIT",
+      "keywords": [
+        "lean-canvas",
+        "running-lean",
+        "product-discovery",
+        "bmad"
       ]
     }
   ]

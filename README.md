@@ -14,6 +14,7 @@ Plugins, installable independently:
 | [`seek-approval`](plugins/seek-approval) | Settles what an instruction means and gets every consequential decision approved before anything is built: four real options per question, the recommended one first with the why. Includes `grill-me` |
 | [`quick-hotfix`](plugins/quick-hotfix) | One small fix while you test live: a test budget, a static-check level, a scope lock and a security floor that never moves; a frontend-only variant |
 | [`claudecode-hub`](plugins/claudecode-hub) | One Orchestrator session that sends tasks to worker sessions in tmux panes and gets their replies back, with auto reply rules and restore after a reboot. Linux and WSL2 |
+| [`lean-canvas`](plugins/lean-canvas) | Product discovery from the problem up: coaches the nine Lean Canvas boxes, ranks the riskiest assumptions, plans problem interviews. Also a BMad Method custom module |
 | [`session-handoff`](plugins/session-handoff) | One session per feature: write what the next session needs, and consume it there |
 | [`contributor-onboarding`](plugins/contributor-onboarding) | "Onboard me": runs the project's own setup in report mode, explains the gaps, fixes what the clone can |
 
@@ -104,4 +105,6 @@ anywhere, on every commit, in a mixed-language team.
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). One exception: the
+[Lean Canvas template](plugins/lean-canvas/skills/lean-canvas/assets/lean-canvas-template.LICENSE.md)
+is CC BY-SA 3.0.
