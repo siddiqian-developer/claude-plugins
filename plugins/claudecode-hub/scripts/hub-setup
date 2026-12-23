@@ -247,11 +247,16 @@ def uninstall(delete_data, dry):
                 say("delete " + path)
                 if not dry:
                     shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        empty = os.path.join(DATA, ".claude")
+        if not dry and os.path.isdir(empty) and not os.listdir(empty):
+            os.rmdir(empty)
     else:
         print("kept: " + DATA + " (tasks, replies, rules and instructions)")
     if os.path.exists(MANIFEST) and not dry:
         if delete_data or not manifest["created"]:
             os.remove(MANIFEST)
+            if delete_data and os.path.isdir(DATA) and not os.listdir(DATA):
+                os.rmdir(DATA)
         else:  # remember what setup created, for a later --delete-data
             write(MANIFEST, json.dumps({"active": False, "files": {}, "created": manifest["created"]}, indent=2) + "\n")
     print("To remove the plugin itself: claude plugin uninstall claudecode-hub@siddiqian-plugins")
