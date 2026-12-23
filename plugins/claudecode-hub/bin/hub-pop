@@ -11,6 +11,9 @@ pane="${1:-}"
 # by whatever runs in the pane, and tmux would hand it to a shell.
 raw="${2:-}"
 [ -n "$raw" ] || raw=$(tmux display-message -p -t "$pane" '#{?@hub_worker,#{@hub_worker},#{pane_title}}')
+case "$(tmux display-message -p -t "$pane" '#{@hub_worker}')" in
+  @*) tmux display-message "hub: the Orchestrator stays in its own window" 2>/dev/null; exit 0 ;;
+esac
 name=$(hub_clean_name "$raw")
 [ -n "$name" ] || name=worker
 case "$name" in Orchestrator|Monitor) name="$name-${pane#%}" ;; esac
