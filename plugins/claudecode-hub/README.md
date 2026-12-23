@@ -60,6 +60,10 @@ Ask the Orchestrator in plain words, or run the commands yourself.
 Two workers in one Git repository need separate worktrees:
 `hub-add api ~/proj -w api`.
 
+The key bindings apply to **every** tmux session on your account and replace
+whatever those keys did before, including the standard `o` (next pane) and `x`
+(kill pane).
+
 | tmux key (after the prefix) | Does |
 |---|---|
 | `a` | Add a worker |
@@ -107,7 +111,9 @@ replies and the files setup created.
 
 Setup keeps your data and `rules.toml`, replaces the old lines in your shell and
 tmux files, and removes the old `claude-hub-help` command. Restart the hub
-afterwards. The old scripts stay in `~/.claude-hub` and are no longer used.
+afterwards **from a new terminal** (`tmux kill-server` stops every tmux session,
+so finish other tmux work first): an old terminal or a running tmux server still
+has the old scripts on `PATH`. The old scripts stay in `~/.claude-hub` and are no longer used.
 
 ## Licence
 

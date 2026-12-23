@@ -30,7 +30,7 @@ DEFAULTS = {"CLAUDE.md": "CLAUDE.md", "rules.toml": "rules.toml", "settings.json
 
 def read(path):
     try:
-        with open(path, newline="") as f:
+        with open(path, newline="", errors="surrogateescape") as f:
             return f.read()
     except FileNotFoundError:
         return None
@@ -40,7 +40,7 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     real = os.path.realpath(path)  # keep a symlinked dotfile a symlink
     tmp = real + ".claudecode-hub.tmp"
-    with open(tmp, "w", newline="") as f:
+    with open(tmp, "w", newline="", errors="surrogateescape") as f:
         f.write(text)
     if os.path.exists(real):
         shutil.copymode(real, tmp)
@@ -71,11 +71,9 @@ def span(text, begin, end):
 
 
 def rc_files():
-    found = [os.path.join(HOME, n) for n in (".bashrc", ".zshrc") if os.path.exists(os.path.join(HOME, n))]
-    if found:
-        return found
-    zsh = os.environ.get("SHELL", "").endswith("zsh")
-    return [os.path.join(HOME, ".zshrc" if zsh else ".bashrc")]
+    shell = ".zshrc" if os.environ.get("SHELL", "").endswith("zsh") else ".bashrc"
+    paths = [os.path.join(HOME, n) for n in (".bashrc", ".zshrc")]
+    return [p for p in paths if os.path.exists(p) or os.path.basename(p) == shell]
 
 
 def edits():
@@ -146,6 +144,13 @@ def plan():
 def problems():
     out = ["missing: %s. To fix: %s" % (n, fix) for n, ok, required, fix in dependencies() if required and not ok]
     out += ["%s exists and is not from this plugin. Move it away first." % p for p in hublinks.foreign()]
+    for path, *_ in edits():
+        real = os.path.realpath(path)
+        parent = os.path.dirname(real)
+        if not os.path.isdir(parent):
+            out.append("%s links into a folder that does not exist: %s" % (path, parent))
+        elif not os.access(parent, os.W_OK) or (os.path.exists(real) and not os.access(real, os.W_OK)):
+            out.append("%s cannot be written (read only). Add the block by hand or make it writable." % path)
     return out
 
 
@@ -166,7 +171,6 @@ def apply():
     todo = plan()
     pending = edits()  # also fails on a broken block before anything is written
     manifest = load_manifest()
-    manifest["active"] = True
     os.makedirs(os.path.join(DATA, "state", "workers"), exist_ok=True)
 
     def save():
@@ -194,6 +198,8 @@ def apply():
         if os.path.exists(path):
             print("backup: " + backup(path))
         write(path, content)
+    manifest["active"] = True
+    save()
     print("\n".join("done: " + l for l in todo) if todo else "Already set up. Nothing to change.")
     if any(p.endswith(".tmux.conf") for p, *_ in pending) and shutil.which("tmux"):
         print("A tmux server that is already running reads the new keys after: tmux source-file ~/.tmux.conf")

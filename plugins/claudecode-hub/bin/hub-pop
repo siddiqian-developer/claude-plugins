@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# hub-pop <pane_id> <name>
+# hub-pop <pane_id> [name]
 # Break a worker pane into its own background window and open it in a new
 # Windows Terminal tab. The worker stays recorded; after a reboot it is
 # restored into the Monitor grid.
 set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
 pane="${1:-}"
-[ -n "$pane" ] || { echo "usage: hub-pop <pane_id> <name>" >&2; exit 2; }
-name=$(hub_clean_name "${2:-worker}")
+[ -n "$pane" ] || { echo "usage: hub-pop <pane_id> [name]" >&2; exit 2; }
+# The name is read here, never passed in by the key binding: a pane title is set
+# by whatever runs in the pane, and tmux would hand it to a shell.
+raw="${2:-}"
+[ -n "$raw" ] || raw=$(tmux display-message -p -t "$pane" '#{?@hub_worker,#{@hub_worker},#{pane_title}}')
+name=$(hub_clean_name "$raw")
 [ -n "$name" ] || name=worker
 case "$name" in Orchestrator|Monitor) name="$name-${pane#%}" ;; esac
 if hub_has_window "$name"; then name="$name-${pane#%}"; fi
