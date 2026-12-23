@@ -13,6 +13,7 @@ Plugins, installable independently:
 | [`industry-standards-rule`](plugins/industry-standards-rule) | Answers every prompt with domain substance the way that industry's practitioners would: names the industry, uses the field's vocabulary and established practice, tags cited items by class, flags departures unprompted. Any field, optional specialization, `/industry-standards-rule:on` / `off` |
 | [`seek-approval`](plugins/seek-approval) | Settles what an instruction means and gets every consequential decision approved before anything is built: four real options per question, the recommended one first with the why. Includes `grill-me` |
 | [`quick-hotfix`](plugins/quick-hotfix) | One small fix while you test live: a test budget, a static-check level, a scope lock and a security floor that never moves; a frontend-only variant |
+| [`claudecode-hub`](plugins/claudecode-hub) | One Orchestrator session that sends tasks to worker sessions in tmux panes and gets their replies back, with auto reply rules and restore after a reboot. Linux and WSL2 |
 | [`session-handoff`](plugins/session-handoff) | One session per feature: write what the next session needs, and consume it there |
 | [`contributor-onboarding`](plugins/contributor-onboarding) | "Onboard me": runs the project's own setup in report mode, explains the gaps, fixes what the clone can |
 
