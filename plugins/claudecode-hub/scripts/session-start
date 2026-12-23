@@ -1,3 +1,16 @@
-#!/bin/sh
-# Session-start work: setup notice and link repointing.
-exit 0
+#!/usr/bin/env python3
+"""SessionStart: before setup, say how to finish. After it, keep links current."""
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+import hublinks
+
+if not hublinks.is_set_up():
+    print(json.dumps({"systemMessage": "claudecode-hub is not set up yet. Run /claude-hub-setup to finish installing."}))
+elif not hublinks.newer_is_linked():
+    try:
+        hublinks.repoint()
+    except OSError as e:
+        print(json.dumps({"systemMessage": "claudecode-hub could not update its command links: %s" % e}))
