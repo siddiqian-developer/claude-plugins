@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# hub-rules check | test <worker> <event> <message> | log
+# Validate rules.toml, dry-run an event against it, or show what handlers did.
+exec "$(dirname "$(readlink -f "$0")")/hub-state" rules "$@"

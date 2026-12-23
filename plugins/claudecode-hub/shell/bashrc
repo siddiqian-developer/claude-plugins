@@ -1,0 +1,2 @@
+[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+. "$(dirname "${BASH_SOURCE[0]}")/claude-fn.sh"

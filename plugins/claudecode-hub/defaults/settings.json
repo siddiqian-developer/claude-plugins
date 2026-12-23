@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(hub-add:*)",
+      "Bash(hub-rm:*)",
+      "Bash(hub-send:*)",
+      "Bash(hub-wait:*)",
+      "Bash(hub-read:*)",
+      "Bash(hub-interrupt:*)",
+      "Bash(hub-list:*)",
+      "Bash(hub-inbox:*)",
+      "Bash(hub-pop:*)",
+      "Bash(hub-start:*)",
+      "Bash(hub-attach:*)",
+      "Bash(hub-rules:*)"
+    ]
+  }
+}

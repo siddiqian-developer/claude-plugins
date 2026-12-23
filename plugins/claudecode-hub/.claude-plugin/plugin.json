@@ -1,0 +1,15 @@
+{
+  "name": "claudecode-hub",
+  "displayName": "ClaudeCode Hub",
+  "version": "0.1.0",
+  "description": "One Orchestrator session that dispatches tasks to worker sessions in tmux panes and receives their replies, with auto-reply rules and restore after a reboot. Linux and WSL2, Python 3.11+.",
+  "author": {
+    "name": "siddiqian-developer",
+    "url": "https://github.com/siddiqian-developer"
+  },
+  "repository": "https://github.com/siddiqian-developer/claude-plugins",
+  "license": "MIT",
+  "keywords": ["orchestration", "tmux", "multi-session", "workers"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json"
+}

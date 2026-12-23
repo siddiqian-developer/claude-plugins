@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""hub-setup check | plan | apply | uninstall [--delete-data] [--dry-run]
+
+check      report dependencies and what is installed
+plan       list what apply would change
+apply      make those changes; safe to run again
+uninstall  undo them; data is kept unless --delete-data
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+import hublinks
+from hublinks import DATA, HOME, LINKS, MANIFEST, ROOT
+
+TMUX_BEGIN, TMUX_END = "# === CLAUDE-HUB CONTROL ROOM ===", "# === END CLAUDE-HUB CONTROL ROOM ==="
+RC_BEGIN, RC_END = "# >>> claudecode-hub >>>", "# <<< claudecode-hub <<<"
+RC_BLOCK = (RC_BEGIN + "\n"
+            'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n'
+            + RC_END + "\n")
+# What an install from before the plugin added to the shell files.
+OLD_RC = '# claude-hub\nexport PATH="$HOME/.claude-hub/bin:$PATH"\n'
+OLD_HELP = os.path.join(DATA, ".claude", "commands", "claude-hub-help.md")
+DEFAULTS = {"CLAUDE.md": "CLAUDE.md", "rules.toml": "rules.toml", "settings.json": ".claude/settings.json"}
+
+
+def read(path):
+    try:
+        with open(path, newline="", errors="surrogateescape") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    real = os.path.realpath(path)  # keep a symlinked dotfile a symlink
+    tmp = real + ".claudecode-hub.tmp"
+    with open(tmp, "w", newline="", errors="surrogateescape") as f:
+        f.write(text)
+    if os.path.exists(real):
+        shutil.copymode(real, tmp)
+    os.replace(tmp, real)
+
+
+def backup(path):
+    dest = "%s.claudecode-hub.bak-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    shutil.copy2(path, dest)
+    return dest
+
+
+def load_manifest():
+    text = read(MANIFEST)
+    return json.loads(text) if text else {"files": {}, "created": []}
+
+
+def span(text, begin, end):
+    """(start, stop) of a marked block including its newline, or None."""
+    i = text.find(begin)
+    j = text.find(end, i) if i >= 0 else -1
+    if j < 0:
+        if i >= 0:
+            sys.exit("A block starts with '%s' but has no end line. Fix it by hand, then run this again." % begin)
+        return None
+    j += len(end)
+    return i, j + 1 if text[j:j + 1] == "\n" else j
+
+
+def rc_files():
+    shell = ".zshrc" if os.environ.get("SHELL", "").endswith("zsh") else ".bashrc"
+    paths = [os.path.join(HOME, n) for n in (".bashrc", ".zshrc")]
+    return [p for p in paths if os.path.exists(p) or os.path.basename(p) == shell]
+
+
+def edits():
+    """[(path, replaced_text, new_text, new_content)] for files that need one."""
+    tmux_block = read(os.path.join(ROOT, "defaults", "tmux.conf"))
+    wanted = [(os.path.join(HOME, ".tmux.conf"), TMUX_BEGIN, TMUX_END, tmux_block, None)]
+    wanted += [(p, RC_BEGIN, RC_END, RC_BLOCK, OLD_RC) for p in rc_files()]
+    out = []
+    for path, begin, end, block, old in wanted:
+        text = read(path) or ""
+        found = span(text, begin, end)
+        if not found and old and old in text:
+            i = text.index(old)
+            found = (i, i + len(old))
+        if found:
+            i, j = found
+            before, new = text[i:j], block
+        else:
+            i = j = len(text)
+            before, new = "", ("\n" if text and not text.endswith("\n") else "") + block
+        if before != new:
+            out.append((path, before, new, text[:i] + new + text[j:]))
+    return out
+
+
+def dependencies():
+    """[(name, ok, required, fix)]"""
+    def python_ok():
+        return subprocess.run(["/usr/bin/python3", "-c", "import tomllib"], capture_output=True).returncode == 0
+
+    rows = [("tmux", bool(shutil.which("tmux")), True, "sudo apt install tmux"),
+            ("git", bool(shutil.which("git")), True, "sudo apt install git"),
+            ("claude", bool(shutil.which("claude")), True, "install Claude Code"),
+            ("/usr/bin/python3 3.11 or newer", os.path.exists("/usr/bin/python3") and python_ok(), True,
+             "sudo apt install python3 (needs a release that ships 3.11 or newer)")]
+    if os.environ.get("WSL_DISTRO_NAME"):
+        rows.append(("wt.exe (Windows Terminal tabs)", bool(shutil.which("wt.exe")), False,
+                     "install Windows Terminal, or attach with hub-attach"))
+    return rows
+
+
+def hub_running():
+    try:
+        return subprocess.run(["tmux", "has-session", "-t", "=claude-hub"], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def plan():
+    lines = []
+    for name, src in DEFAULTS.items():
+        if not os.path.exists(os.path.join(DATA, src)):
+            lines.append("create ~/.claude-hub/%s" % src)
+    if os.path.exists(OLD_HELP):
+        lines.append("back up and remove %s (it would hide the plugin's help)" % OLD_HELP)
+    for name in hublinks.commands():
+        link = os.path.join(LINKS, name)
+        if not os.path.lexists(link):
+            lines.append("link %s" % link)
+        elif hublinks.ours(link) and os.readlink(link) != os.path.join(ROOT, "bin", name):
+            lines.append("repoint %s" % link)
+    for path, before, _, _ in edits():
+        what = "replace the existing hub lines in" if before else "add a marked block to"
+        lines.append("%s %s%s" % (what, path, " (backup first)" if os.path.exists(path) else " (new file)"))
+    return lines
+
+
+def problems():
+    out = ["missing: %s. To fix: %s" % (n, fix) for n, ok, required, fix in dependencies() if required and not ok]
+    out += ["%s exists and is not from this plugin. Move it away first." % p for p in hublinks.foreign()]
+    for path, *_ in edits():
+        real = os.path.realpath(path)
+        parent = os.path.dirname(real)
+        if not os.path.isdir(parent):
+            out.append("%s links into a folder that does not exist: %s" % (path, parent))
+        elif not os.access(parent, os.W_OK) or (os.path.exists(real) and not os.access(real, os.W_OK)):
+            out.append("%s cannot be written (read only). Add the block by hand or make it writable." % path)
+    return out
+
+
+def check():
+    for name, ok, required, fix in dependencies():
+        print("%-8s %s%s" % ("ok" if ok else ("MISSING" if required else "absent"), name, "" if ok else "  ->  " + fix))
+    print("setup has %s" % ("run" if hublinks.is_set_up() else "not run"))
+    todo = plan()
+    print("\n".join(["changes apply would make:"] + ["  " + l for l in todo]) if todo else "nothing to change")
+    for p in problems():
+        print("PROBLEM: " + p)
+
+
+def apply():
+    bad = problems()
+    if bad:
+        sys.exit("Nothing changed.\n" + "\n".join(bad))
+    todo = plan()
+    pending = edits()  # also fails on a broken block before anything is written
+    manifest = load_manifest()
+    os.makedirs(os.path.join(DATA, "state", "workers"), exist_ok=True)
+
+    def save():
+        write(MANIFEST, json.dumps(manifest, indent=2) + "\n")
+
+    save()
+    for name, dest in DEFAULTS.items():
+        path = os.path.join(DATA, dest)
+        if not os.path.exists(path):
+            write(path, read(os.path.join(ROOT, "defaults", name)))
+            manifest["created"].append(dest)
+            save()
+    if os.path.exists(OLD_HELP):
+        manifest["old_help"] = read(OLD_HELP)
+        save()
+        backup(OLD_HELP)
+        os.remove(OLD_HELP)
+    hublinks.repoint()
+    for path, before, new, content in pending:
+        entry = manifest["files"].get(path)
+        if entry is None:
+            entry = manifest["files"][path] = {"original": before, "existed": os.path.exists(path)}
+        entry["inserted"] = new
+        save()  # recorded first, so an interrupted run can still be undone
+        if os.path.exists(path):
+            print("backup: " + backup(path))
+        write(path, content)
+    manifest["active"] = True
+    save()
+    print("\n".join("done: " + l for l in todo) if todo else "Already set up. Nothing to change.")
+    if any(p.endswith(".tmux.conf") for p, *_ in pending) and shutil.which("tmux"):
+        print("A tmux server that is already running reads the new keys after: tmux source-file ~/.tmux.conf")
+    if hub_running():
+        print("The hub is running. It switches to these scripts after it is restarted.")
+
+
+def uninstall(delete_data, dry):
+    manifest = load_manifest()
+    if delete_data and hub_running():
+        sys.exit("The hub is running. Stop it first (tmux kill-session -t claude-hub), then delete data.")
+
+    def say(line):
+        print(("would " if dry else "done: ") + line)
+
+    if hub_running():
+        print("WARNING: the hub is running. Its hub-* commands stop working once the links are gone.")
+    for name in hublinks.commands():
+        link = os.path.join(LINKS, name)
+        if hublinks.ours(link):
+            say("remove " + link)
+            if not dry:
+                os.remove(link)
+    for path, entry in manifest["files"].items():
+        text = read(path)
+        if text is None:
+            continue
+        begin, end = (TMUX_BEGIN, TMUX_END) if path.endswith(".tmux.conf") else (RC_BEGIN, RC_END)
+        if entry["inserted"] in text:
+            restored = text.replace(entry["inserted"], entry["original"], 1)
+        else:  # the block was edited by hand: replace whatever is between the markers
+            found = span(text, begin, end)
+            if not found:
+                continue
+            restored = text[:found[0]] + entry["original"] + text[found[1]:]
+        say("restore " + path)
+        if not dry:
+            if not restored and not entry["existed"]:
+                os.remove(path)
+            else:
+                backup(path)
+                write(path, restored)
+    if "old_help" in manifest and not os.path.exists(OLD_HELP):
+        say("restore " + OLD_HELP)
+        if not dry:
+            write(OLD_HELP, manifest["old_help"])
+    if delete_data:
+        for dest in ["state"] + manifest["created"]:
+            path = os.path.join(DATA, dest)
+            if os.path.exists(path):
+                say("delete " + path)
+                if not dry:
+                    shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        empty = os.path.join(DATA, ".claude")
+        if not dry and os.path.isdir(empty) and not os.listdir(empty):
+            os.rmdir(empty)
+    else:
+        print("kept: " + DATA + " (tasks, replies, rules and instructions)")
+    if os.path.exists(MANIFEST) and not dry:
+        if delete_data or not manifest["created"]:
+            os.remove(MANIFEST)
+            if delete_data and os.path.isdir(DATA) and not os.listdir(DATA):
+                os.rmdir(DATA)
+        else:  # remember what setup created, for a later --delete-data
+            write(MANIFEST, json.dumps({"active": False, "files": {}, "created": manifest["created"]}, indent=2) + "\n")
+    print("To remove the plugin itself: claude plugin uninstall claudecode-hub@siddiqian-plugins")
+
+
+def main(argv):
+    cmd, flags = (argv[0], set(argv[1:])) if argv else ("", set())
+    if cmd == "check" and not flags:
+        check()
+    elif cmd == "plan" and not flags:
+        print("\n".join(plan()) or "nothing to change")
+        for p in problems():
+            print("PROBLEM: " + p)
+    elif cmd == "apply" and not flags:
+        apply()
+    elif cmd == "uninstall" and flags <= {"--delete-data", "--dry-run"}:
+        uninstall("--delete-data" in flags, "--dry-run" in flags)
+    else:
+        sys.exit(__doc__)
+
+
+main(sys.argv[1:])

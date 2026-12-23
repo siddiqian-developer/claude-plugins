@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# hub-worker [--asleep] <name>
+# Runs inside a pane. Starts or resumes the worker's Claude conversation and
+# keeps the pane alive across crashes. A deliberate exit (/exit, Ctrl+C,
+# Ctrl+D) removes the worker; anything else returns to "press Enter to resume".
+set -uo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+asleep=0
+[ "${1:-}" = --asleep ] && { asleep=1; shift; }
+name="${1:?usage: hub-worker [--asleep] <name>}"
+orch=0; [ "$name" = "@orchestrator" ] && orch=1
+label="Worker '$name'"; [ $orch = 1 ] && label="Orchestrator"
+export HUB_WORKER="$name"
+# The dispatcher finds the Orchestrator's pane by this tag.
+[ $orch = 1 ] && [ -n "${TMUX_PANE:-}" ] && tmux set-option -p -t "$TMUX_PANE" @hub_worker "$name" 2>/dev/null
+CLAUDE_BIN="${CLAUDE_HUB_CMD:-claude}"
+hung_up=0
+child=
+# When the pane or the tmux server goes away, pass the hang-up on to Claude,
+# so no session is left running without a terminal.
+on_hangup() {
+  hung_up=1
+  if [ -n "$child" ]; then
+    kill -HUP "$child" 2>/dev/null
+    ( sleep 5; kill -KILL "$child" 2>/dev/null ) >/dev/null 2>&1 &
+  fi
+}
+trap on_hangup HUP TERM
+# Run Claude as a waited-on child: bash only runs a trap while in `wait`, not
+# while a foreground command runs. The launcher restores the interrupt signals
+# that bash turns off for background commands.
+run_claude() {
+  /usr/bin/python3 -c 'import os,signal,sys
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' "$@" <&0 &
+  child=$!
+  while :; do
+    wait "$child"
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=
+}
+
+remove_worker() { # <event message>
+  "$STATE" rm "$name"
+  "$STATE" event exited "$name" "$1"
+  hub_release_last_pane "${TMUX_PANE:-}" && { cd "$HOME"; clear; exec "${SHELL:-bash}"; }
+  ( sleep 0.5; tmux select-layout -t "$TARGET" tiled ) >/dev/null 2>&1 &
+  disown
+  exit 0
+}
+
+while :; do
+  if [ $orch = 0 ] && ! "$STATE" exists "$name"; then exit 0; fi
+  mapfile -t info < <("$STATE" launchinfo "$name")
+  dir="${info[0]:-}"; cwd="${info[1]:-}"; sid="${info[2]:-}"; tpath="${info[3]:-}"
+  args=("${info[@]:4}")
+  [ $orch = 1 ] && dir="$HUB"
+  resumable=0
+  [ -n "$sid" ] && [ -n "$tpath" ] && [ -s "$tpath" ] && [ -d "${cwd:-/nonexistent}" ] && resumable=1
+
+  shell=0
+  [ $orch = 0 ] && [ "$("$STATE" get "$name" shell 2>/dev/null)" = 1 ] && shell=1
+
+  if [ $asleep = 1 ]; then
+    "$STATE" set "$name" status=asleep
+    clear
+    printf '\n  %s\n  %s\n\n' "$label" "${cwd:-$dir}"
+    if [ $shell = 1 ]; then
+      printf '  Press Enter to open a shell.\n'
+    elif [ $resumable = 1 ]; then
+      printf '  Press Enter to resume the last conversation.\n'
+    else
+      printf '  No saved conversation. Press Enter to start a new one.\n'
+    fi
+    [ $orch = 0 ] && printf '  To remove this worker, press prefix then x.\n'
+    read -r _ || exit 0
+    [ $hung_up = 1 ] && exit 0
+  fi
+
+  code=$(hub_code)
+  if [ $shell = 1 ]; then
+    cd "${cwd:-$dir}" 2>/dev/null || cd "$dir" 2>/dev/null || cd "$HOME" || exit 0
+    "$STATE" set "$name" status=shell end_reason=
+    clear
+    printf '\n  %s: plain shell. Start Claude yourself; it reports to the hub.\n' "$label"
+    [ $resumable = 1 ] && printf '  Last conversation here: claude --resume %s\n' "$sid"
+    printf '  Type exit to remove this worker.\n\n'
+    if [ "$(basename "${SHELL:-bash}")" = zsh ]; then
+      HUB_ZDOTDIR="${ZDOTDIR:-$HOME}" ZDOTDIR="$code/shell" run_claude "$SHELL" -l -i
+    else
+      run_claude bash --rcfile "$code/shell/bashrc" -i
+    fi
+    # Pane or tmux server gone: keep the record. Otherwise the user typed exit.
+    [ $hung_up = 1 ] && exit 0
+    [ -t 0 ] || exit 0
+    remove_worker "The user closed this shell worker; it was removed."
+  fi
+
+  "$STATE" set "$name" status=starting end_reason=
+  if [ $resumable = 1 ]; then
+    cd "$cwd" || exit 0
+    run_claude "$CLAUDE_BIN" --resume "$sid" --settings "$code/hooks/settings.json"
+  else
+    cd "$dir" 2>/dev/null || cd "$HOME" || exit 0
+    if [ $orch = 1 ]; then
+      run_claude "$CLAUDE_BIN" --settings "$code/hooks/settings.json" -n Orchestrator
+    else
+      run_claude "$CLAUDE_BIN" "${args[@]}" --settings "$code/hooks/settings.json" -n "$name"
+    fi
+  fi
+
+  # Terminal gone or hub shutting down: keep the record for the next hub-start.
+  [ $hung_up = 1 ] && exit 0
+  [ -t 0 ] || exit 0
+  reason=$("$STATE" get "$name" end_reason 2>/dev/null || true)
+  if [ $orch = 0 ] && { [ "$reason" = prompt_input_exit ] || [ "$reason" = logout ]; }; then
+    remove_worker "The user exited this worker; it was removed."
+  fi
+  [ $orch = 0 ] && "$STATE" event crashed "$name" "Claude exited without a deliberate quit (reason: ${reason:-unknown}). The pane is asleep and can be woken."
+  asleep=1
+done

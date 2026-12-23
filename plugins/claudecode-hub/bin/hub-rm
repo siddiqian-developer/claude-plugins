@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# hub-rm <name> | hub-rm --pane <pane_id>
+# Remove a worker: delete its record and close its pane.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+if [ "${1:-}" = --pane ]; then
+  pane="${2:?usage: hub-rm --pane <pane_id>}"
+  name=$(tmux display-message -p -t "$pane" '#{@hub_worker}' 2>/dev/null || true)
+else
+  name="${1:?usage: hub-rm <name>}"
+  pane=$(hub_pane_of "$name")
+  "$STATE" exists "$name" || [ -n "$pane" ] || { echo "hub-rm: no worker named '$name'" >&2; exit 1; }
+fi
+case "$name" in @*) echo "hub-rm: this is the Orchestrator's pane, not a worker. Nothing removed." >&2; exit 1 ;; esac
+[ -n "$name" ] && "$STATE" rm "$name"
+if [ -n "$pane" ]; then
+  if hub_release_last_pane "$pane"; then
+    # An explicit shell: with no command, respawn-pane would rerun the worker.
+    tmux respawn-pane -k -t "$pane" -c "$HOME" "$(tmux show-options -gv default-shell)"
+  else
+    tmux kill-pane -t "$pane" 2>/dev/null || true
+  fi
+fi
+hub_retile
+[ -n "$name" ] && echo "hub-rm: removed worker '$name'" || true

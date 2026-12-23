@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# hub-wait <name> [timeout_seconds=100]
+# Block until the worker stops working, then print its state and last reply.
+# Exit 0 when it stopped, 2 when it is still working at the timeout.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+name="${1:?usage: hub-wait <name> [timeout_seconds]}"
+timeout="${2:-100}"
+"$STATE" exists "$name" || { echo "hub-wait: no worker named '$name' (it may have exited and been removed)" >&2; exit 1; }
+end=$((SECONDS + timeout))
+while :; do
+  st=$("$STATE" status "$name" 2>/dev/null) || { echo "hub-wait: worker '$name' exited and was removed"; exit 0; }
+  case "$st" in WORKING|STARTING) ;; *) break ;; esac
+  if [ $SECONDS -ge $end ]; then
+    echo "$name: still $st after ${timeout}s. Run hub-wait $name again, or hub-read $name to look."
+    exit 2
+  fi
+  sleep 2
+done
+echo "$name: $st"
+[ "$st" = "NEEDS INPUT" ] && { echo "(waiting on a permission prompt; see hub-read $name)"; exit 0; }
+"$STATE" last "$name"

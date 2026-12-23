@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# hub-send [--force] <name> <message...>     (message "-" reads stdin)
+# Deliver a message to a worker. Wakes a sleeping worker first. Refuses when
+# the worker is waiting on a permission prompt, unless --force is given.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+force=0
+[ "${1:-}" = --force ] && { force=1; shift; }
+name="${1:-}"
+[ $# -ge 2 ] || { echo "usage: hub-send [--force] <name> <message...>" >&2; exit 2; }
+shift
+msg="$*"
+[ "$msg" = "-" ] && msg=$(cat)
+[ -n "$msg" ] || { echo "hub-send: empty message" >&2; exit 2; }
+hub_require_session
+"$STATE" exists "$name" || { echo "hub-send: no worker named '$name'. See hub-list." >&2; exit 1; }
+pane=$(hub_pane_of "$name")
+[ -n "$pane" ] || { echo "hub-send: worker '$name' has no pane. Run hub-start to restore it." >&2; exit 1; }
+
+status=$("$STATE" get "$name" status)
+# A shell worker is typed into only while Claude is in its foreground: at a
+# prompt the message would run as a command. --force does not override this.
+if [ "$("$STATE" get "$name" shell)" = 1 ]; then
+  fg=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+  case "$status:$fg" in
+    shell:*|asleep:*|*:zsh|*:bash|*:sh)
+      echo "hub-send: worker '$name' is a shell with no Claude session ready. Message not sent. Start claude in its pane first." >&2
+      exit 5 ;;
+  esac
+fi
+if [ "$status" = asleep ]; then
+  tmux send-keys -t "$pane" Enter
+  status=starting
+  sleep 1
+fi
+if [ "$status" = starting ]; then
+  # Never type before the session reports ready: a trust or login dialog may be showing.
+  for _ in $(seq 1 90); do
+    status=$("$STATE" get "$name" status)
+    [ "$status" = starting ] || [ "$status" = asleep ] || break
+    sleep 1
+  done
+  if [ "$status" = starting ] || [ "$status" = asleep ]; then
+    echo "hub-send: worker '$name' did not become ready within 90 seconds. Its pane may be showing a folder trust or login prompt that needs the user. Message not sent." >&2
+    exit 4
+  fi
+  sleep 2
+fi
+if [ "$status" = needs_input ] && [ $force = 0 ]; then
+  echo "hub-send: worker '$name' is waiting on a permission prompt (NEEDS INPUT). Message not sent. Check it with hub-read $name, then ask the user or resend with --force." >&2
+  exit 3
+fi
+
+# The prompt hook reads this to count auto replies in a row.
+# Written once, before typing, so it cannot race with the worker's own hooks.
+if [ "${HUB_AUTO:-}" = 1 ]; then sender=auto; else sender=orch; fi
+"$STATE" set "$name" expect_prompt=$sender status=working
+printf '%s' "$msg" | tmux load-buffer -b hub-send -
+tmux paste-buffer -p -d -b hub-send -t "$pane"
+sleep 0.5
+tmux send-keys -t "$pane" Enter
+echo "hub-send: delivered to '$name'"

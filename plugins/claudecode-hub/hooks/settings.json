@@ -1,0 +1,74 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook session-start"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook session-end"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook stop"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook prompt"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook notify"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook tool"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${HUB_BIN:-$HOME/.local/bin}/hub-state\" hook permission"
+          }
+        ]
+      }
+    ]
+  }
+}

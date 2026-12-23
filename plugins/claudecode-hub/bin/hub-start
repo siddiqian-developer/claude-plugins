@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# hub-start [--no-tabs]
+# One command after a fresh boot, safe to run at any time. It creates only
+# what is missing: the tmux session, the Orchestrator (resuming its last
+# conversation), the Monitor window, a sleeping pane for every recorded
+# worker, and the two Windows Terminal tabs.
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+tabs=1
+[ "${1:-}" = --no-tabs ] && tabs=0
+mkdir -p "$HUB/state/workers"
+ORCH_CMD="$HUB_BIN/hub-worker @orchestrator"
+
+# 1. tmux session with the Orchestrator and Monitor windows.
+if ! hub_session_up; then
+  tmux new-session -d -s "$SESSION" -x 220 -y 55 -n Orchestrator -c "$HUB" "$ORCH_CMD"
+  echo "hub-start: created tmux session $SESSION"
+fi
+if ! hub_has_window Orchestrator; then
+  tmux new-window -d -t "=$SESSION:" -n Orchestrator -c "$HUB" "$ORCH_CMD"
+  echo "hub-start: restarted the Orchestrator window"
+fi
+if ! hub_has_window Monitor; then
+  tmux new-window -d -t "=$SESSION:" -n Monitor -c "$HOME"
+fi
+
+# 2. A sleeping pane for every recorded worker that has none.
+restored=0
+while IFS= read -r name; do
+  [ -n "$name" ] || continue
+  [ -z "$(hub_pane_of "$name")" ] || continue
+  dir=$("$STATE" get "$name" cwd); [ -d "$dir" ] || dir=$("$STATE" get "$name" dir)
+  [ -d "$dir" ] || dir="$HOME"
+  "$STATE" set "$name" status=asleep
+  hub_spawn_pane "$name" "$dir" "$HUB_BIN/hub-worker --asleep $name" >/dev/null
+  restored=$((restored + 1))
+done < <("$STATE" names)
+[ "$restored" -gt 0 ] && echo "hub-start: restored $restored worker pane(s); each resumes when you press Enter in it or send it a message"
+echo "hub-start: workers:"; "$STATE" list | sed 's/^/  /'
+
+# 3. Windows Terminal tabs, only for windows no terminal is showing yet.
+[ "$tabs" = 1 ] || exit 0
+showing=$(tmux list-clients -F '#{window_name}' 2>/dev/null || true)
+distro="${WSL_DISTRO_NAME:-Ubuntu}"
+wtargs=()
+add_tab() { # <title> <window>
+  grep -qx -- "$2" <<<"$showing" && return 0
+  [ ${#wtargs[@]} -gt 0 ] && wtargs+=(";")
+  wtargs+=(new-tab -p "$distro" --title "$1" --suppressApplicationTitle wsl.exe -d "$distro" -- "$HUB_BIN/hub-attach" "$2")
+}
+add_tab "1: Orchestrator" Orchestrator
+add_tab "2: Control Room" Monitor
+if [ ${#wtargs[@]} -eq 0 ]; then
+  echo "hub-start: both tabs are already open"
+elif command -v wt.exe >/dev/null 2>&1; then
+  wt.exe -w 0 "${wtargs[@]}" >/dev/null 2>&1 &
+  echo "hub-start: opening the missing Windows Terminal tab(s)"
+else
+  echo "hub-start: wt.exe not found. Attach manually with: hub-attach Orchestrator / hub-attach Monitor" >&2
+fi

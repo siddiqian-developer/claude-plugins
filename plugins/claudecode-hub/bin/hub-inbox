@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# hub-inbox [--all] [--peek] [name...]: worker replies not yet read.
+exec "$(dirname "$(readlink -f "$0")")/hub-state" inbox "$@"

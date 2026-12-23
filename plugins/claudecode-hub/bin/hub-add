@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# hub-add <name> [dir] [claude args...]
+# hub-add <name> [dir] --shell
+# Add a Claude worker pane to claude-hub:Monitor, record it, and retile.
+# --shell opens a plain shell instead; type `claude` there yourself.
+# Example for a second worker in one repository: hub-add api ~/proj -w api
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+shell=0
+rest=()
+for a in "$@"; do
+  if [ "$a" = --shell ]; then shell=1; else rest+=("$a"); fi
+done
+set -- ${rest[@]+"${rest[@]}"}
+if [ $shell = 1 ] && [ $# -gt 2 ]; then
+  echo "hub-add: --shell takes no claude arguments; type them after 'claude' in the pane." >&2
+  exit 2
+fi
+raw="${1:-}"
+dir="${2:-$HOME}"
+if [ $# -gt 2 ]; then shift 2; else shift $#; fi
+[ -n "$raw" ] || { echo "usage: hub-add <name> [dir] [claude args...]" >&2; exit 2; }
+name=$(hub_clean_name "$raw")
+[ -n "$name" ] || { echo "hub-add: name must contain letters or digits" >&2; exit 2; }
+[ -n "$dir" ] || dir="$HOME"
+case "$dir" in "~") dir="$HOME" ;; "~/"*) dir="$HOME/${dir#\~/}" ;; esac
+[ -d "$dir" ] || { echo "hub-add: no such directory: $dir" >&2; exit 1; }
+dir=$(cd "$dir" && pwd)
+hub_require_session
+if "$STATE" exists "$name"; then
+  echo "hub-add: a worker named '$name' already exists. Pick another name, or remove it with hub-rm $name." >&2
+  exit 1
+fi
+"$STATE" new "$name" "$dir" "$@"
+[ $shell = 0 ] || "$STATE" set "$name" shell=1
+pane=$(hub_spawn_pane "$name" "$dir" "$HUB_BIN/hub-worker $name")
+echo "hub-add: worker '$name' started in $dir ($pane)"

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# hub-read <name> [lines=60]
+# Print the last lines of a worker's pane (what is on its screen).
+set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/hub-lib.sh"
+name="${1:?usage: hub-read <name> [lines]}"
+lines="${2:-60}"
+hub_require_session
+pane=$(hub_pane_of "$name")
+[ -n "$pane" ] || { echo "hub-read: worker '$name' has no pane. See hub-list." >&2; exit 1; }
+tmux capture-pane -p -J -t "$pane" -S "-$lines" | sed 's/[[:space:]]*$//' | awk 'NF{for(;b>0;b--)print "";print;next}{b++}' | tail -n "$lines"
