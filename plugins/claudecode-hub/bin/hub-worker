@@ -48,6 +48,8 @@ remove_worker() { # <event message>
   hub_release_last_pane "${TMUX_PANE:-}" && { cd "$HOME"; clear; exec "${SHELL:-bash}"; }
   zoomed=$(hub_zoomed)
   [ "$zoomed" != "${TMUX_PANE:-}" ] || zoomed=
+  # This pane is about to close. Ignore its hang-up, or the restore dies with it.
+  trap '' HUP
   ( sleep 0.5; hub_retile; hub_rezoom "$zoomed" ) >/dev/null 2>&1 &
   disown
   exit 0

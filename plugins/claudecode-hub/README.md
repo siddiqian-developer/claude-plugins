@@ -2,14 +2,14 @@
 
 **Working with Claude Code, on one hand you want a holistic view of all sessions on one screen, but as nothing goes smoothly, you also want to dive deep into one session with "single" focus, and to shift between the two with one button.**
 
-![Switching between Holistic view and Single focus with F12](docs/views.gif)
+![Switching between Holistic view and Single focus with Alt+z](docs/views.gif)
 
 | View | What you get | Switch |
 |---|---|---|
-| Holistic view | Every worker side by side on one screen | `F12` |
-| Single focus | A deep dive into the worker you are on, full screen | `F12` |
+| Holistic view | Every worker side by side on one screen | `Alt+z` |
+| Single focus | A deep dive into the worker you are on, full screen | `Alt+z` |
 
-To choose the worker, click its pane in Holistic view, then press `F12`.
+To choose the worker, click its pane in Holistic view, then press `Alt+z`.
 
 ## How it works
 
@@ -74,12 +74,12 @@ Two workers in one Git repository need separate worktrees:
 
 The key bindings apply to **every** tmux session on your account and replace
 whatever those keys did before, including the standard `o` (next pane) and `x`
-(kill pane). `F12` switches views only in the hub; elsewhere it reaches the
-program as usual. On some laptops it needs `Fn`.
+(kill pane). `Alt+z` switches views only in the hub; elsewhere it reaches the
+program as usual. `z` after the prefix, tmux's own zoom, does the same.
 
 | tmux key (no prefix) | Does |
 |---|---|
-| `F12` | Holistic view and Single focus, back and forth |
+| `Alt+z` | Holistic view and Single focus, back and forth |
 
 | tmux key (after the prefix) | Does |
 |---|---|
@@ -110,8 +110,8 @@ claude plugin update claudecode-hub@siddiqian-plugins
 ```
 
 The command links move to the new version when the next session starts. Running
-`/claude-hub-setup` again applies any change to the config blocks. **Version 0.2.0 adds
-`F12`:** run setup again, then `tmux source-file ~/.tmux.conf`.
+`/claude-hub-setup` again applies any change to the config blocks. **Version 0.2.1 moves the
+view switch to `Alt+z`:** run setup again, then `tmux source-file ~/.tmux.conf`.
 
 ## Uninstall
 

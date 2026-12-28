@@ -35,7 +35,7 @@ Worker events are pushed into this conversation as they happen, as a message tha
 | `hub-rules check` / `test` / `log` | Inspect the auto-reply rules |
 
 ## Working rules
-- **Views:** `F12` switches between Holistic view (every worker on one screen) and Single focus (one worker full screen). It is a key the user presses, not a command.
+- **Views:** `Alt+z` switches between Holistic view (every worker on one screen) and Single focus (one worker full screen). It is a key the user presses, not a command.
 - **Dispatch loop:** `hub-send` to each worker, render the Message Board, end your turn. Replies arrive as `[hub events]`.
 - **States:** `ASLEEP` means the pane is restored but Claude is not running; `hub-send` wakes it. `DOWN` means no pane exists: ask the user to run `hub-start`. `STARTING` that never ends usually means a folder trust or login prompt is showing in the pane, which only the user can answer.
 - **NEEDS INPUT:** the worker is at a permission prompt. `hub-send` refuses to type into it. Read it with `hub-read`, report it to the user, and resend with `--force` only when the user tells you the answer.

@@ -16,7 +16,7 @@ Sources, in this order. Never invent a command or flag.
 
 When you list workers, keep the order `hub-list` prints: those waiting for the user first (`NEEDS INPUT`, then a worker whose last message asks a question), then `IDLE`, `WORKING`, and `ASLEEP` last.
 
-Holistic view (every worker on one screen) and Single focus (one worker full screen) switch with `F12`, no prefix. If `F12` does nothing, setup has not run since version 0.2.0, or the running tmux server has not read `~/.tmux.conf` again.
+Holistic view (every worker on one screen) and Single focus (one worker full screen) switch with `Alt+z`, no prefix. If `Alt+z` does nothing, setup has not run since version 0.2.1, or the running tmux server has not read `~/.tmux.conf` again.
 
 ## With a question
 
