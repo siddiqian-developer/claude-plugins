@@ -13,6 +13,7 @@ else
 fi
 case "$name" in @*) echo "hub-rm: this is the Orchestrator's pane, not a worker. Nothing removed." >&2; exit 1 ;; esac
 [ -n "$name" ] && "$STATE" rm "$name"
+zoomed=$(hub_zoomed)
 if [ -n "$pane" ]; then
   if hub_release_last_pane "$pane"; then
     # An explicit shell: with no command, respawn-pane would rerun the worker.
@@ -22,4 +23,5 @@ if [ -n "$pane" ]; then
   fi
 fi
 hub_retile
+hub_rezoom "$zoomed"
 [ -n "$name" ] && echo "hub-rm: removed worker '$name'" || true

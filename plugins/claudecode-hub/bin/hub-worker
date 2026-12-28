@@ -46,7 +46,9 @@ remove_worker() { # <event message>
   "$STATE" rm "$name"
   "$STATE" event exited "$name" "$1"
   hub_release_last_pane "${TMUX_PANE:-}" && { cd "$HOME"; clear; exec "${SHELL:-bash}"; }
-  ( sleep 0.5; tmux select-layout -t "$TARGET" tiled ) >/dev/null 2>&1 &
+  zoomed=$(hub_zoomed)
+  [ "$zoomed" != "${TMUX_PANE:-}" ] || zoomed=
+  ( sleep 0.5; hub_retile; hub_rezoom "$zoomed" ) >/dev/null 2>&1 &
   disown
   exit 0
 }

@@ -1,7 +1,19 @@
 # claudecode-hub
 
-Run several Claude Code sessions side by side and drive them from one. An
-**Orchestrator** session sends tasks to **worker** sessions in tmux panes, and
+**Working with Claude Code, on one hand you want a holistic view of all sessions on one screen, but as nothing goes smoothly, you also want to dive deep into one session with "single" focus, and to shift between the two with one button.**
+
+![Switching between Holistic view and Single focus with F12](docs/views.gif)
+
+| View | What you get | Switch |
+|---|---|---|
+| Holistic view | Every worker side by side on one screen | `F12` |
+| Single focus | A deep dive into the worker you are on, full screen | `F12` |
+
+To choose the worker, click its pane in Holistic view, then press `F12`.
+
+## How it works
+
+An **Orchestrator** session sends tasks to **worker** sessions in tmux panes, and
 their replies are pushed back into it. Workers survive a reboot.
 
 ## Requirements
@@ -49,7 +61,7 @@ Ask the Orchestrator in plain words, or run the commands yourself.
 |---|---|
 | `hub-add <name> <path> [claude args]` | Add a worker. `--shell` opens a plain shell instead |
 | `hub-send <name> <message>` | Send a task or reply. Wakes a sleeping worker |
-| `hub-list` | State of every worker |
+| `hub-list` | State of every worker: those waiting for you first, `ASLEEP` last |
 | `hub-read <name> [lines]` | What is on a worker's screen |
 | `hub-interrupt <name>` | Stop a worker's current turn |
 | `hub-rm <name>` | Remove a worker |
@@ -62,7 +74,12 @@ Two workers in one Git repository need separate worktrees:
 
 The key bindings apply to **every** tmux session on your account and replace
 whatever those keys did before, including the standard `o` (next pane) and `x`
-(kill pane).
+(kill pane). `F12` switches views only in the hub; elsewhere it reaches the
+program as usual. On some laptops it needs `Fn`.
+
+| tmux key (no prefix) | Does |
+|---|---|
+| `F12` | Holistic view and Single focus, back and forth |
 
 | tmux key (after the prefix) | Does |
 |---|---|
@@ -93,7 +110,8 @@ claude plugin update claudecode-hub@siddiqian-plugins
 ```
 
 The command links move to the new version when the next session starts. Running
-`/claude-hub-setup` again applies any change to the config blocks.
+`/claude-hub-setup` again applies any change to the config blocks. **Version 0.2.0 adds
+`F12`:** run setup again, then `tmux source-file ~/.tmux.conf`.
 
 ## Uninstall
 

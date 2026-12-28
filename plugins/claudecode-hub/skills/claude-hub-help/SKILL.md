@@ -14,6 +14,10 @@ Sources, in this order. Never invent a command or flag.
 1. The Commands table and working rules in `~/.claude-hub/CLAUDE.md`. If that file does not exist, setup has not run: use `${CLAUDE_PLUGIN_ROOT}/defaults/CLAUDE.md`.
 2. The usage comment at the top of each script in `${CLAUDE_PLUGIN_ROOT}/bin/`. Read a script before quoting a flag you are not sure of.
 
+When you list workers, keep the order `hub-list` prints: those waiting for the user first (`NEEDS INPUT`, then a worker whose last message asks a question), then `IDLE`, `WORKING`, and `ASLEEP` last.
+
+Holistic view (every worker on one screen) and Single focus (one worker full screen) switch with `F12`, no prefix. If `F12` does nothing, setup has not run since version 0.2.0, or the running tmux server has not read `~/.tmux.conf` again.
+
 ## With a question
 
 Reply with the exact command in a code block, with real names and paths where known and `<placeholders>` where not, then one sentence on what it does. If no hub command does it, say so and give the closest one.

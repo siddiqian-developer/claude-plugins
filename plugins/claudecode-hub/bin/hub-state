@@ -553,16 +553,30 @@ def one_line(text, width):
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
+BOARD_ORDER = ("NEEDS INPUT", "QUESTION", "DOWN", "STARTING", "IDLE", "WORKING")
+
+
+def board_rank(status, message):
+    """Message Board order: what waits for the user first, ASLEEP last, any other state just before it."""
+    if status == "ASLEEP":
+        return len(BOARD_ORDER) + 1
+    if status == "IDLE" and classify(message) == "question":
+        status = "QUESTION"
+    return BOARD_ORDER.index(status) if status in BOARD_ORDER else len(BOARD_ORDER)
+
+
 def cmd_list():
     panes = tmux_panes()
     rows = []
     for n in names():
         rec = load(n) or {}
-        rows.append((n, shown_status(rec, panes), repo_branch(rec.get("cwd") or rec.get("dir")),
+        st = shown_status(rec, panes)
+        rows.append((board_rank(st, rec.get("last_message")), n, st, repo_branch(rec.get("cwd") or rec.get("dir")),
                      one_line(rec.get("last_message"), 90) or "-"))
+    rows.sort()
     if not rows:
         print("No workers. Add one with: hub-add <name> <path>")
-    for n, st, rb, msg in rows:
+    for _, n, st, rb, msg in rows:
         print("[%s | %s]: %s. %s" % (n, rb, st, msg))
     orch = load(ORCH) or {}
     for key in ("push_paused", "rules_error"):

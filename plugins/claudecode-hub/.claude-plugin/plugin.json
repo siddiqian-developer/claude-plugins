@@ -1,8 +1,8 @@
 {
   "name": "claudecode-hub",
   "displayName": "ClaudeCode Hub",
-  "version": "0.1.0",
-  "description": "One Orchestrator session that dispatches tasks to worker sessions in tmux panes and receives their replies, with auto-reply rules and restore after a reboot. Linux and WSL2, Python 3.11+.",
+  "version": "0.2.0",
+  "description": "Working with Claude Code, on one hand you want a holistic view of all sessions on one screen, but as nothing goes smoothly, you also want to dive deep into one session with \"single\" focus, and to shift between the two with one button. One Orchestrator session that dispatches tasks to worker sessions in tmux panes and receives their replies, with auto-reply rules and restore after a reboot. Linux and WSL2, Python 3.11+.",
   "author": {
     "name": "siddiqian-developer",
     "url": "https://github.com/siddiqian-developer"
