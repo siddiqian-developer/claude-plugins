@@ -25,14 +25,30 @@ hub_pane_of() {
   tmux list-panes -s -t "=$SESSION" -F '#{pane_id} #{@hub_worker}' 2>/dev/null |
     awk -v n="$1" '$2==n{print $1; exit}'
 }
-hub_retile() { tmux select-layout -t "$TARGET" tiled >/dev/null 2>&1 || true; }
+# The pane in Single focus (zoomed) in Monitor, or nothing. tmux drops the zoom
+# whenever panes or the layout change, so read it first and restore it after.
+hub_zoomed() {
+  tmux list-panes -t "$TARGET" -f '#{&&:#{window_zoomed_flag},#{pane_active}}' -F '#{pane_id}' 2>/dev/null || true
+}
+# hub_rezoom <pane_id>: zoom that pane again if it is still in Monitor.
+hub_rezoom() {
+  [ -n "${1:-}" ] || return 0
+  [ "$(tmux display-message -p -t "$1" '#{window_name} #{window_zoomed_flag}' 2>/dev/null)" = "Monitor 0" ] || return 0
+  tmux resize-pane -Z -t "$1" >/dev/null 2>&1 || true
+}
+hub_retile() {
+  local zoomed; zoomed=$(hub_zoomed)
+  tmux select-layout -t "$TARGET" tiled >/dev/null 2>&1 || true
+  hub_rezoom "$zoomed"
+}
 # Names become tmux targets, file names and wt.exe arguments.
 hub_clean_name() {
   printf '%s' "$1" | tr -c 'A-Za-z0-9_-' '-' | sed 's/-\{2,\}/-/g; s/^-//; s/-$//'
 }
 # hub_spawn_pane <name> <dir> <command>: put a worker pane in Monitor, print its id.
 hub_spawn_pane() {
-  local name="$1" dir="$2" cmd="$3" pane count first cur tagged
+  local name="$1" dir="$2" cmd="$3" pane count first cur tagged zoomed
+  zoomed=$(hub_zoomed)
   if ! hub_has_window Monitor; then
     pane=$(tmux new-window -d -P -F '#{pane_id}' -t "=$SESSION:" -n Monitor -c "$dir" "$cmd")
   else
@@ -53,6 +69,7 @@ hub_spawn_pane() {
   # Keep the worker name: stop the program in the pane from overwriting the title.
   tmux set-option -p -t "$pane" allow-set-title off 2>/dev/null || true
   hub_retile
+  hub_rezoom "$zoomed"
   printf '%s\n' "$pane"
 }
 # hub_release_last_pane <pane>: true when the pane is the only one in Monitor.
